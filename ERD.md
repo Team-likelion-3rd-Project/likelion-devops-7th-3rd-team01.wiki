@@ -1,9 +1,9 @@
-# ERD# ERD
+# ERD
 
 ## ERD (개념)
 ![ERD]({{이미지 경로}})
 
-## 테이블: `users`
+## 유저테이블: `users`
 | 컬럼 | 타입 | 비고 |
 |------|------|------|
 | `user_id` | `BIGINT` | PK, Auto Increment |
@@ -13,7 +13,7 @@
 | `created_at` | `TIMESTAMP` | Default: CURRENT_TIMESTAMP |
 | `updated_at` | `TIMESTAMP` | Default: CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP |
 
-## 테이블: `questions`
+## 질문테이블: `questions`
 | 컬럼 | 타입 | 비고 |
 |------|------|------|
 | `question_id` | `BIGINT` | PK, Auto Increment |
@@ -23,7 +23,7 @@
 | `status` | `VARCHAR(20)` | NOT NULL (`PENDING`, `COMPLETED`, `FAILED`) |
 | `created_at` | `TIMESTAMP` | Default: CURRENT_TIMESTAMP |
 
-## 테이블: `saved_questions`
+## 질문저장테이블: `saved_questions`
 | 컬럼 | 타입 | 비고 |
 |------|------|------|
 | `saved_question_id` | `BIGINT` | PK, Auto Increment |
@@ -31,7 +31,7 @@
 | `question_id` | `BIGINT` | FK (`questions.question_id`), ON DELETE CASCADE |
 | `created_at` | `TIMESTAMP` | Default: CURRENT_TIMESTAMP |
 
-## 테이블: `saved_articles`
+## 기사저장테이블: `saved_articles`
 | 컬럼 | 타입 | 비고 |
 |------|------|------|
 | `article_id` | `BIGINT` | PK, Auto Increment |
