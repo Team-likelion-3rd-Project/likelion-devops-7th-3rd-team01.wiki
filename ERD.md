@@ -1,14 +1,63 @@
 # ERD
 
 ## ERD (개념)
-![ERD]({{이미지 경로}})
+```mermaid
+erDiagram
+    users ||--o{ questions : "질문한다"
+    users ||--o{ saved_articles : "기사를 저장한다"
 
+    users {
+        bigint user_id PK
+        varchar email UK
+        varchar password "BCrypt"
+        varchar nickname
+        datetime created_at
+        datetime updated_at
+    }
+    questions {
+        bigint question_id PK
+        bigint user_id FK
+        varchar query_text
+        varchar status "PENDING PROCESSING COMPLETED REJECTED FAILED"
+        text answer
+        json sources "근거 기사"
+        datetime saved_at "질문 저장(별), NULL이면 저장 안 함"
+        datetime created_at
+        datetime started_at
+        datetime completed_at
+    }
+    saved_articles {
+        bigint saved_article_id PK
+        bigint user_id FK
+        varchar title
+        varchar url "UNIQUE(user_id, url)"
+        varchar press
+        datetime published_at
+        datetime created_at
+    }
+    news_articles {
+        bigint article_id PK
+        varchar category
+        varchar title
+        text description
+        varchar press
+        varchar url UK
+        datetime published_at
+        datetime collected_at
+    }
+    news_issues {
+        bigint issue_id PK
+        varchar category
+        datetime generated_at "요약 배치 시각"
+        int rank_no
+        varchar title
+        text summary
+        json sources "근거 기사"
+        boolean mock
+    }
 ```
-users 1 ─── N questions
-users 1 ─── N saved_articles
-news_articles   (수집한 원문, 질문 답변의 근거 검색 대상)
-news_issues     (30분마다 만든 분야별 요약, 홈·분야 페이지)
-```
+
+- `news_articles`(수집한 원문, 질문 답변의 근거 검색 대상)와 `news_issues`(30분마다 만든 분야별 요약)는 사용자와 무관한 테이블이라 관계선이 없다.
 
 - 시간 컬럼은 모두 `DATETIME`(UTC 저장, 응답 시 +09:00으로 변환).
 - 문자셋 `utf8mb4`.
