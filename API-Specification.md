@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 |------|------|
 | 서비스 | AI 뉴스 브리핑 서비스 (백엔드 파트) |
-| 인증 | JWT (Bearer Token) / 홈 및 분야 요약 조회는 인증 불필요 |
+| 인증 | JWT를 **httpOnly 쿠키**(`ACCESS_TOKEN`)로 전달 / 홈·분야 요약 조회는 인증 불필요 |
 | Base URL (로컬) | `http://localhost:8080` |
 | 데이터 형식 | JSON (`Content-Type: application/json`) |
 
@@ -11,53 +11,60 @@
 
 ## 공통 규칙
 
-- 모든 실패 응답은 아래 형태를 따른다.
+### 인증 (쿠키)
 
-```json
-{
-  "error": "사용자에게 보여줄 메시지",
-  "code": "ERROR_CODE"
-}
-```
+- 로그인·회원가입 성공 시 서버가 쿠키를 내려준다. FE는 토큰을 직접 다루지 않는다.
+  ```
+  Set-Cookie: ACCESS_TOKEN=<JWT>; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=86400
+  ```
+- FE는 모든 API 요청에 쿠키가 실리도록 `fetch(url, { credentials: 'include' })`로 호출한다.
+- **같은 출처(Same-Origin) 원칙**: FE와 API는 같은 도메인에서 서비스한다.
+  - 온프레미스: Nginx가 `/api/*` → 백엔드로 프록시
+  - AWS: CloudFront가 `/api/*` → ALB로 전달 (behavior 추가)
+  - 따라서 운영에서는 CORS가 필요 없고, 로컬 개발(FE dev 서버 → `localhost:8080`)에서만 CORS를 허용한다.
+- 로컬(http)에서는 `Secure` 속성을 끈다 (환경 변수 `COOKIE_SECURE=false`).
+- CSRF: `SameSite=Lax` + JSON 요청만 허용으로 막는다.
+- 토큰 만료(24시간) 후에는 `401 UNAUTHORIZED` → FE는 로그인 팝업을 띄운다.
 
-- 날짜/시간 형식은 ISO 8601 표준 (`YYYY-MM-DDTHH:mm:ss`)을 기본으로 한다.
-- 인증이 필요한 API는 요청 헤더에 `Authorization: Bearer {accessToken}`을 포함한다.
+### 응답 형식
+
+- 실패 응답은 모두 아래 형태를 따른다.
+  ```json
+  {
+    "error": "사용자에게 보여줄 메시지",
+    "code": "ERROR_CODE"
+  }
+  ```
+- 날짜·시간은 ISO 8601 + 오프셋 (`2026-10-07T11:30:00+09:00`). "10시간 전" 같은 상대 표기는 FE가 만든다.
+- 분야(category)는 아래 코드로 주고받는다. 한글 이름은 응답의 `categoryName`에만 넣는다.
+
+| code | 이름 |
+|------|------|
+| `POLITICS` | 정치 |
+| `ECONOMY` | 경제 |
+| `SOCIETY` | 사회 |
+| `LIFE_CULTURE` | 생활/문화 |
+| `IT_SCIENCE` | IT/과학 |
+| `SPORTS` | 스포츠 |
 
 ---
 
-## 1. Health Check
+## 1. Health Check (Spring Boot Actuator)
 
-### `GET /health/live`
+| 메서드 | 경로 | 용도 |
+|---|---|---|
+| GET | `/actuator/health/liveness` | Liveness Probe. 앱 프로세스 생존 여부 |
+| GET | `/actuator/health/readiness` | Readiness Probe. DB 연결 포함 준비 상태 |
+| GET | `/actuator/info` | 배포된 커밋 SHA·빌드 시각 |
+| GET | `/actuator/prometheus` | Prometheus 메트릭 (M4) |
 
-애플리케이션 생존 여부(Liveness Probe) 확인
-
-**응답 (200 OK)**
-
-```json
-{
-  "status": "UP"
-}
-```
-
-### `GET /health/ready`
-
-DB 및 Redis 연결 등 애플리케이션 준비 상태(Readiness Probe) 확인
-
-**응답 (200 OK)**
+**응답 (200 OK)** / 준비 안 됨이면 **503** + `"status": "DOWN"`
 
 ```json
-{
-  "status": "UP"
-}
+{ "status": "UP" }
 ```
 
-**응답 (503 Service Unavailable)**
-
-```json
-{
-  "status": "DOWN"
-}
-```
+> Redis는 readiness에 넣지 않는다. Redis가 죽어도 DB로 서비스가 계속되어야 하므로(M6 장애 시나리오), Redis 장애로 Pod가 트래픽에서 빠지면 안 된다.
 
 ---
 
@@ -65,91 +72,136 @@ DB 및 Redis 연결 등 애플리케이션 준비 상태(Readiness Probe) 확인
 
 ### 2.1 `POST /api/auth/signup` — 회원가입 (인증 불필요)
 
-신규 사용자를 등록한다.
+가입 즉시 로그인 상태가 된다 (쿠키 발급). 로그인 팝업에서 가입 후 하려던 동작을 바로 이어가기 위함.
 
 **요청**
 
 | 파라미터 | 위치 | 타입 | 필수 | 설명 |
 |---|---|---|---|---|
-| `email` | body | String | Y | 사용자 이메일 (로그인 ID) |
-| `password` | body | String | Y | 비밀번호 |
-| `nickname` | body | String | Y | 사용자 닉네임 |
+| `email` | body | String | Y | 이메일 형식, 최대 255자 |
+| `password` | body | String | Y | 8~64자 |
+| `nickname` | body | String | Y | 1~20자 |
 
-**응답 (200 OK)**
-
-```json
-{
-  "message": "회원가입이 완료되었습니다.",
-  "userId": 1
-}
-```
-
-**응답 (400) — 중복된 이메일**
+**응답 (201 Created)** + `Set-Cookie: ACCESS_TOKEN=...`
 
 ```json
 {
-  "error": "이미 존재하는 이메일입니다.",
-  "code": "DUPLICATE_EMAIL"
+  "userId": 1,
+  "email": "user@example.com",
+  "nickname": "용민"
 }
 ```
+
+| 상태 | code | 상황 |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | 형식·길이 오류 |
+| 409 | `DUPLICATE_EMAIL` | 이미 가입된 이메일 |
 
 ### 2.2 `POST /api/auth/login` — 로그인 (인증 불필요)
 
-이메일과 비밀번호로 인증 후 JWT 토큰을 발급한다.
-
 **요청**
 
 | 파라미터 | 위치 | 타입 | 필수 | 설명 |
 |---|---|---|---|---|
-| `email` | body | String | Y | 사용자 이메일 |
+| `email` | body | String | Y | 이메일 |
 | `password` | body | String | Y | 비밀번호 |
+
+**응답 (200 OK)** + `Set-Cookie: ACCESS_TOKEN=...`
+
+```json
+{
+  "userId": 1,
+  "email": "user@example.com",
+  "nickname": "용민"
+}
+```
+
+| 상태 | code | 상황 |
+|---|---|---|
+| 401 | `INVALID_CREDENTIALS` | 이메일 또는 비밀번호 불일치 |
+
+### 2.3 `POST /api/auth/logout` — 로그아웃 (인증 불필요)
+
+쿠키를 삭제한다. 로그인 상태가 아니어도 항상 성공한다.
+
+**응답 (204 No Content)** + `Set-Cookie: ACCESS_TOKEN=; Max-Age=0; Path=/`
+
+### 2.4 `GET /api/auth/me` — 현재 로그인 사용자 (인증 필요)
+
+httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 API로 로그인 여부를 판단해 헤더 버튼(로그인/로그아
 
 **응답 (200 OK)**
 
 ```json
 {
-  "accessToken": "eyJhbGciOiJIUzI1Ni..."
+  "userId": 1,
+  "email": "user@example.com",
+  "nickname": "용민"
 }
 ```
 
-**응답 (401) — 인증 실패**
-
-```json
-{
-  "error": "이메일 또는 비밀번호가 일치하지 않습니다.",
-  "code": "INVALID_CREDENTIALS"
-}
-```
+**응답 (401)** `UNAUTHORIZED` → 비로그인 상태로 처리
 
 ---
 
 ## 3. 뉴스 요약 (News) API
 
-### 3.1 `GET /api/news/summary` — 분야별 최신 요약 조회 (인증 불필요)
+요약은 서버가 30분마다 미리 만들어 둔다. 조회 API는 저장된 결과만 돌려주므로 AI를 호출하지 않는다. 갱신에 실패하면 직전 요약을 그대로 돌려준다.
 
-Redis 캐시에 저장된 30분 주기 최신 요약 데이터를 즉시 반환한다.
+### 3.1 `GET /api/news/home` — 홈 (인증 불필요)
 
-**요청**
-
-| 파라미터 | 위치 | 타입 | 필수 | 설명 |
-|---|---|---|---|---|
-| `category` | query | String | N | 카테고리명 (정치, 경제, 사회, 생활/문화, IT/과학, 스포츠) / 미전달 시 전체 홈 데이터 |
+6개 분야 카드. 분야마다 이슈 제목 3개.
 
 **응답 (200 OK)**
 
 ```json
 {
-  "standardTime": "2026-10-07 11:30 기준",
-  "category": "IT/과학",
+  "generatedAt": "2026-10-07T11:30:00+09:00",
+  "mock": false,
+  "categories": [
+    {
+      "category": "IT_SCIENCE",
+      "categoryName": "IT/과학",
+      "issues": [
+        { "issueId": 501, "title": "클라우드 서비스 수요 급증" },
+        { "issueId": 502, "title": "..." },
+        { "issueId": 503, "title": "..." }
+      ]
+    }
+  ]
+}
+```
+
+- `mock`: `true`이면 FE는 화면 위에 "샘플 데이터" 띠를 띄운다.
+- 아직 한 번도 요약이 만들어지지 않은 분야는 `issues: []` (FE는 빈 결과 상태 표시).
+
+### 3.2 `GET /api/news/categories/{category}` — 분야 페이지 (인증 불필요)
+
+**요청**
+
+| 파라미터 | 위치 | 타입 | 필수 | 설명 |
+|---|---|---|---|---|
+| `category` | path | String | Y | 분야 코드 (`IT_SCIENCE` 등) |
+
+**응답 (200 OK)**
+
+```json
+{
+  "generatedAt": "2026-10-07T11:30:00+09:00",
+  "mock": false,
+  "category": "IT_SCIENCE",
+  "categoryName": "IT/과학",
   "issues": [
     {
-      "issueTitle": "클라우드 서비스 수요 급증",
+      "issueId": 501,
+      "title": "클라우드 서비스 수요 급증",
       "summary": "클라우드 시장이 확대되면서...",
       "sources": [
         {
           "press": "한국경제",
-          "date": "10시간 전",
-          "url": "https://n.news.naver.com/..."
+          "title": "클라우드 시장 전망...",
+          "url": "https://n.news.naver.com/...",
+          "publishedAt": "2026-10-07T01:20:00+09:00"
         }
       ]
     }
@@ -157,48 +209,55 @@ Redis 캐시에 저장된 30분 주기 최신 요약 데이터를 즉시 반환�
 }
 ```
 
+- 홈에서 제목을 눌러 들어온 경우 FE는 `issueId`가 일치하는 이슈를 펼친다 (예: `/category/IT_SCIENCE?open=501`).
+
+| 상태 | code | 상황 |
+|---|---|---|
+| 404 | `NOT_FOUND` | 없는 분야 코드 |
+
 ---
 
-## 4. 자유 질문 (Question & AI) API
+## 4. 질문 (Question) API
 
-### 4.1 `POST /api/questions` — 자유 질문 접수 (인증 필요)
+### 처리 흐름
 
-사용자 질문을 받아 Redis 큐에 등록하고 비동기 처리를 시작한다. (하루 10회 제한 검증)
+1. `POST`로 질문을 보내면 DB에 `PENDING`으로 즉시 기록하고 `202`를 반환한다.
+2. 워커가 `PENDING` 질문을 가져가 `PROCESSING`으로 바꾸고, 관련 기사를 찾아 AI로 답을 만든다.
+3. 결과에 따라 `COMPLETED` / `REJECTED`(뉴스와 무관한 질문) / `FAILED`로 바뀐다.
+4. FE는 `GET /api/questions/{id}`를 **2초 간격**으로 폴링한다. 처리 중 다른 화면으로 가도 마이페이지에서 이어서 볼 수 있다.
+5. 60초 넘게 끝나지 않은 질문은 서버가 `FAILED`로 바꾼다.
+
+| status | 의미 | FE 표시 |
+|---|---|---|
+| `PENDING` | 접수됨, 대기 중 | 처리 중 |
+| `PROCESSING` | AI 처리 중 | 처리 중 |
+| `COMPLETED` | 답 생성 완료 | 답 + 근거 기사 |
+| `REJECTED` | 뉴스와 무관한 질문 | 거절 안내 (`answer`에 안내 문구) |
+| `FAILED` | 처리 실패 (AI 오류·타임아웃) | 실패 안내 |
+
+### 4.1 `POST /api/questions` — 질문 접수 (인증 필요)
 
 **요청**
 
 | 파라미터 | 위치 | 타입 | 필수 | 설명 |
 |---|---|---|---|---|
-| `query` | body | String | Y | 사용자의 자유 질문 내용 |
+| `query` | body | String | Y | 질문 내용, 1~500자 |
 
 **응답 (202 Accepted)**
 
 ```json
 {
   "questionId": 123,
-  "status": "PENDING",
-  "message": "질문이 접수되었습니다."
+  "status": "PENDING"
 }
 ```
 
-**응답 (429) — 횟수 초과**
+| 상태 | code | 상황 |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | 빈 질문, 500자 초과 |
+| 429 | `RATE_LIMIT_EXCEEDED` | 하루 질문 10회 초과 (자정 KST 기준 초기화, 거절된 질문도 포함) |
 
-```json
-{
-  "error": "하루 질문 횟수(10회)를 초과했습니다.",
-  "code": "RATE_LIMIT_EXCEEDED"
-}
-```
-
-### 4.2 `GET /api/questions/{id}` — 질문 처리 상태 및 결과 조회 (인증 필요)
-
-비동기 처리 중인 질문의 상태 또는 완료된 AI 요약 결과를 조회한다. (폴링용)
-
-**요청**
-
-| 파라미터 | 위치 | 타입 | 필수 | 설명 |
-|---|---|---|---|---|
-| `id` | path | Long | Y | 질문 ID |
+### 4.2 `GET /api/questions/{id}` — 질문 상태·결과 조회 (인증 필요)
 
 **응답 (200 OK)**
 
@@ -206,25 +265,58 @@ Redis 캐시에 저장된 30분 주기 최신 요약 데이터를 즉시 반환�
 {
   "questionId": 123,
   "status": "COMPLETED",
-  "queryText": "클라우드 기업 전망 알려줘",
+  "query": "클라우드 기업 전망 알려줘",
   "answer": "최근 클라우드 시장은 AI 인프라 수요로 인해...",
   "sources": [
     {
       "press": "전자신문",
-      "date": "2026-10-07",
-      "url": "https://..."
+      "title": "AI 인프라 투자 확대...",
+      "url": "https://...",
+      "publishedAt": "2026-10-07T09:00:00+09:00"
     }
-  ]
+  ],
+  "saved": false,
+  "createdAt": "2026-10-07T11:00:00+09:00",
+  "completedAt": "2026-10-07T11:00:08+09:00"
 }
 ```
+
+- `PENDING`·`PROCESSING`일 때 `answer`, `sources`, `completedAt`은 `null`.
+- `saved`: 질문 저장(별) 여부.
+
+| 상태 | code | 상황 |
+|---|---|---|
+| 404 | `NOT_FOUND` | 없는 질문 **또는 다른 사용자의 질문** (존재 여부를 숨기기 위해 403 대신 404) |
+
+### 4.3 `DELETE /api/questions/{id}` — 질문 기록 삭제 (인증 필요)
+
+질문을 삭제한다. 저장한 질문에서도 함께 사라진다.
+
+**응답 (204 No Content)**
+
+| 상태 | code | 상황 |
+|---|---|---|
+| 404 | `NOT_FOUND` | 없는 질문 또는 다른 사용자의 질문 |
+
+### 4.4 `PUT /api/questions/{id}/saved` — 질문 저장(별) (인증 필요)
+
+여러 번 호출해도 결과가 같다 (이미 저장된 질문이면 그대로 성공).
+
+**응답 (204 No Content)**
+
+### 4.5 `DELETE /api/questions/{id}/saved` — 질문 저장 해제 (인증 필요)
+
+**응답 (204 No Content)**
+
+4.4·4.5 공통 오류: `404 NOT_FOUND` (없는 질문 또는 다른 사용자의 질문)
 
 ---
 
 ## 5. 마이페이지 (MyPage) API
 
-### 5.1 `GET /api/mypage/questions` — 내 질문 기록 목록 조회 (인증 필요)
+목록은 최신순. 페이지 크기는 고정(`size=20`), `page`는 0부터.
 
-로그인한 사용자의 질문 이력 목록을 조회한다.
+### 5.1 `GET /api/mypage/questions?page=0` — 질문 기록 (인증 필요)
 
 **응답 (200 OK)**
 
@@ -233,93 +325,43 @@ Redis 캐시에 저장된 30분 주기 최신 요약 데이터를 즉시 반환�
   "questions": [
     {
       "questionId": 123,
-      "queryText": "클라우드 기업 전망 알려줘",
+      "query": "클라우드 기업 전망 알려줘",
       "status": "COMPLETED",
-      "createdAt": "2026-10-07T11:00:00"
+      "saved": true,
+      "createdAt": "2026-10-07T11:00:00+09:00"
     }
-  ]
+  ],
+  "hasNext": false
 }
 ```
 
-### 5.2 `DELETE /api/mypage/questions/{id}` — 질문 기록 삭제 (인증 필요)
+### 5.2 `GET /api/mypage/saved-questions?page=0` — 저장한 질문 (인증 필요)
 
-특정 질문 기록을 삭제한다. (연관된 저장한 질문 데이터도 함께 삭제)
+응답 형태는 5.1과 같고, `saved: true`인 질문만 저장한 순서(최신순)로 준다. 상세는 `GET /api/questions/{id}`로 본다.
+
+### 5.3 `POST /api/mypage/saved-articles` — 기사 저장 (인증 필요, 후보 기능)
 
 **요청**
 
 | 파라미터 | 위치 | 타입 | 필수 | 설명 |
 |---|---|---|---|---|
-| `id` | path | Long | Y | 삭제할 질문 ID |
-
-**응답 (200 OK)**
-
-```json
-{
-  "message": "질문 기록이 삭제되었습니다."
-}
-```
-
-### 5.3 `POST /api/mypage/saved-questions` — 질문 즐겨찾기 등록 (인증 필요)
-
-특정 질문을 저장한 질문 목록에 추가한다.
-
-**요청**
-
-| 파라미터 | 위치 | 타입 | 필수 | 설명 |
-|---|---|---|---|---|
-| `questionId` | body | Long | Y | 즐겨찾기할 질문 ID |
-
-**응답 (200 OK)**
-
-```json
-{
-  "message": "질문이 저장되었습니다."
-}
-```
-
-### 5.4 `GET /api/mypage/saved-questions` — 저장한 질문 목록 조회 (인증 필요)
-
-사용자가 즐겨찾기한 질문 목록을 조회한다.
-
-**응답 (200 OK)**
-
-```json
-{
-  "savedQuestions": [
-    {
-      "savedQuestionId": 1,
-      "questionId": 123,
-      "queryText": "클라우드 기업 전망 알려줘",
-      "answer": "..."
-    }
-  ]
-}
-```
-
-### 5.5 `POST /api/mypage/saved-articles` — 기사 후보 저장 (인증 필요)
-
-관심 있는 기사 원문을 마이페이지 저장 기사 탭에 북마크한다.
-
-**요청**
-
-| 파라미터 | 위치 | 타입 | 필수 | 설명 |
-|---|---|---|---|---|
-| `title` | body | String | Y | 기사 제목 |
-| `url` | body | String | Y | 원문 링크 |
+| `title` | body | String | Y | 기사 제목, 최대 255자 |
+| `url` | body | String | Y | 원문 링크, `http(s)://`, 최대 512자 |
 | `press` | body | String | N | 언론사명 |
-| `publishedDate` | body | String | N | 보도 일자 |
+| `publishedAt` | body | String | N | 보도 시각 (ISO 8601) |
 
-**응답 (200 OK)**
+**응답 (201 Created)**
 
 ```json
-{
-  "message": "기사가 저장되었습니다."
-}
+{ "savedArticleId": 1 }
 ```
 
-### 5.6 `GET /api/mypage/saved-articles` — 저장한 기사 목록 조회 (인증 필요)
+| 상태 | code | 상황 |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | 형식·길이 오류 |
+| 409 | `DUPLICATE_ARTICLE` | 이미 저장한 기사 (같은 url) |
 
-사용자가 스크랩한 기사 목록을 조회한다.
+### 5.4 `GET /api/mypage/saved-articles?page=0` — 저장한 기사 (인증 필요, 후보 기능)
 
 **응답 (200 OK)**
 
@@ -327,32 +369,43 @@ Redis 캐시에 저장된 30분 주기 최신 요약 데이터를 즉시 반환�
 {
   "savedArticles": [
     {
-      "articleId": 1,
+      "savedArticleId": 1,
       "title": "클라우드 시장 전망...",
       "url": "https://...",
       "press": "한국경제",
-      "publishedDate": "10시간 전"
+      "publishedAt": "2026-10-07T01:20:00+09:00",
+      "savedAt": "2026-10-07T12:00:00+09:00"
     }
-  ]
+  ],
+  "hasNext": false
 }
 ```
 
+### 5.5 `DELETE /api/mypage/saved-articles/{id}` — 저장한 기사 삭제 (인증 필요, 후보 기능)
+
+**응답 (204 No Content)** / 본인 것이 아니거나 없으면 `404 NOT_FOUND`
+
 ---
 
-## 6. 상태 코드 전체 요약
+## 6. 에러 코드 전체
 
-| 상태 코드 | code | 상황 |
+| 상태 | code | 상황 |
 |---|---|---|
-| 400 | `DUPLICATE_EMAIL` | 이미 가입된 이메일로 회원가입 시도 시 |
-| 401 | `INVALID_CREDENTIALS` | 로그인 시 이메일 또는 비밀번호 불일치 시 |
-| 401 | `UNAUTHORIZED` | 유효하지 않거나 만료된 JWT 토큰으로 요청 시 |
-| 429 | `RATE_LIMIT_EXCEEDED` | 하루 자유 질문 횟수(10회) 초과 시 |
-| 500 | `INTERNAL_SERVER_ERROR` | 서버 내부 오류 또는 AI/뉴스 API 호출 실패 시 |
+| 400 | `VALIDATION_ERROR` | 요청 값 형식·길이 오류 |
+| 401 | `INVALID_CREDENTIALS` | 로그인 시 이메일 또는 비밀번호 불일치 |
+| 401 | `UNAUTHORIZED` | 쿠키 없음, 토큰이 유효하지 않거나 만료 |
+| 404 | `NOT_FOUND` | 없는 리소스 또는 다른 사용자의 리소스 |
+| 409 | `DUPLICATE_EMAIL` | 이미 가입된 이메일 |
+| 409 | `DUPLICATE_ARTICLE` | 이미 저장한 기사 |
+| 429 | `RATE_LIMIT_EXCEEDED` | 하루 질문 10회 초과 |
+| 500 | `INTERNAL_SERVER_ERROR` | 서버 내부 오류 |
+
+> AI·뉴스 API 실패는 사용자 요청에 500으로 드러나지 않는다. 요약 갱신 실패 → 직전 요약 유지, 질문 처리 실패 → 질문 상태가 `FAILED`.
 
 ---
 
 ## 7. 후속 논의 항목
 
-- 네이버 뉴스 검색 API의 일일 호출량 제한(Rate Limit) 초과 시 백엔드 캐시 또는 Fallback 처리 방안
-- 자유 질문 비동기 처리 시 프론트엔드 폴링 주기 및 타임아웃 기준 확정
-- 실제 AI 연동 시 토큰 사용량 비용 절감을 위한 프롬프트 최적화 방안
+- 6분야 뉴스 수집 방식 (네이버 검색 API 분야별 키워드 vs 언론사 RSS) 및 일일 호출 제한 대응
+- AI 서비스 선택 (Bedrock 포함) 및 프롬프트 토큰 비용
+- FE와 합의: 쿠키·같은 출처 구성(Nginx `/api` 프록시, CloudFront `/api/*` behavior), 폴링 2초·타임아웃 60초
