@@ -1,6 +1,4 @@
-# ERD
-
-## ERD (개념)
+# ERD (개념)
 ```mermaid
 erDiagram
     users ||--o{ questions : "질문한다"
