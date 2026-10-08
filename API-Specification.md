@@ -18,10 +18,10 @@
   Set-Cookie: ACCESS_TOKEN=<JWT>; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=86400
   ```
 - FE는 모든 API 요청에 쿠키가 실리도록 `fetch(url, { credentials: 'include' })`로 호출한다.
-- **같은 출처(Same-Origin) 원칙**: FE와 API는 같은 도메인에서 서비스한다.
-  - 온프레미스: Nginx가 `/api/*` → 백엔드로 프록시
-  - AWS: CloudFront가 `/api/*` → ALB로 전달 (behavior 추가)
-  - 따라서 운영에서는 CORS가 필요 없고, 로컬 개발(FE dev 서버 → `localhost:8080`)에서만 CORS를 허용한다.
+- **FE와 API는 같은 사이트(같은 상위 도메인)에서 서비스한다.** 다른 사이트면 브라우저가 쿠키를 막을 수 있다.
+  - 온프레미스: Nginx가 `/api/*` → 백엔드로 프록시 (같은 출처, CORS 불필요)
+  - AWS: 화면 `app.{도메인}` (CloudFront), API `api.{도메인}` (ALB). Route 53 도메인 사용
+  - AWS와 로컬 개발(FE dev 서버 → `localhost:8080`)에서는 CORS로 화면 주소만 허용하고 `Access-Control-Allow-Credentials: true`를 준다.
 - 로컬(http)에서는 `Secure` 속성을 끈다 (환경 변수 `COOKIE_SECURE=false`).
 - CSRF: `SameSite=Lax` + JSON 요청만 허용으로 막는다.
 - 토큰 만료(24시간) 후에는 `401 UNAUTHORIZED` → FE는 로그인 팝업을 띄운다.
@@ -88,7 +88,7 @@
 {
   "userId": 1,
   "email": "user@example.com",
-  "nickname": "용민"
+  "nickname": "사자"
 }
 ```
 
@@ -112,7 +112,7 @@
 {
   "userId": 1,
   "email": "user@example.com",
-  "nickname": "용민"
+  "nickname": "사자"
 }
 ```
 
@@ -136,7 +136,7 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 {
   "userId": 1,
   "email": "user@example.com",
-  "nickname": "용민"
+  "nickname": "사자"
 }
 ```
 
@@ -221,8 +221,9 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 
 ### 처리 흐름
 
-1. `POST`로 질문을 보내면 DB에 `PENDING`으로 즉시 기록하고 `202`를 반환한다.
-2. 워커가 `PENDING` 질문을 가져가 `PROCESSING`으로 바꾸고, 관련 기사를 찾아 AI로 답을 만든다.
+1. `POST`로 질문을 보내면 DB에 `PENDING`으로 즉시 기록하고, Redis 대기열에 질문 ID를 넣은 뒤 `202`를 반환한다.
+2. 워커(별도 Deployment, 대기열 길이에 따라 KEDA로 확장)가 대기열에서 질문을 꺼내 `PENDING`→`PROCESSING`으로 바꾸고(이미 다른 워커가 바꿨으면 건너뜀), 관련 기사를 찾아 AI로 답을 만든다.
+   - Redis 장애 전환으로 대기열 항목이 사라질 수 있으므로, 30초 넘게 `PENDING`인 질문은 서버가 대기열에 다시 넣는다. 질문의 실제 상태는 항상 DB가 기준이다.
 3. 결과에 따라 `COMPLETED` / `REJECTED`(뉴스와 무관한 질문) / `FAILED`로 바뀐다.
 4. FE는 `GET /api/questions/{id}`를 **2초 간격**으로 폴링한다. 처리 중 다른 화면으로 가도 마이페이지에서 이어서 볼 수 있다.
 5. 60초 넘게 끝나지 않은 질문은 서버가 `FAILED`로 바꾼다.
@@ -404,8 +405,8 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 
 ---
 
-## 7. 후속 논의 항목
+## 7. 결정 사항
 
-- 6분야 뉴스 수집 방식 (네이버 검색 API 분야별 키워드 vs 언론사 RSS) 및 일일 호출 제한 대응
-- AI 서비스 선택 (Bedrock 포함) 및 프롬프트 토큰 비용
-- FE와 합의: 쿠키·같은 출처 구성(Nginx `/api` 프록시, CloudFront `/api/*` behavior), 폴링 2초·타임아웃 60초
+- **6분야 뉴스 수집**: 언론사 분야별 RSS를 30분마다 수집. 정치·경제·사회·생활/문화·스포츠는 연합뉴스, IT/과학은 전자신문. 제목·요약문·링크·언론사·날짜만 저장하고 7일 보관.
+- **부족한 기사 보완**: 질문과 관련된 기사가 DB에 없으면 네이버 뉴스 검색 API로 검색해 저장 후 답변. 그래도 없으면 "찾지 못했다"고 안내.
+- **AI 서비스**: 팀 AWS 계정에서 Bedrock을 쓸 수 있으면 Bedrock, 안 되면 AI 회사 API 직접 호출. 요약과 질문 답변 모두 같은 서비스를 쓰고, 평소 개발·테스트는 mock.
