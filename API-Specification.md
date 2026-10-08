@@ -88,7 +88,7 @@
 {
   "userId": 1,
   "email": "user@example.com",
-  "nickname": "사자"
+  "nickname": "용민"
 }
 ```
 
@@ -112,7 +112,7 @@
 {
   "userId": 1,
   "email": "user@example.com",
-  "nickname": "사자"
+  "nickname": "용민"
 }
 ```
 
@@ -136,7 +136,7 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 {
   "userId": 1,
   "email": "user@example.com",
-  "nickname": "사자"
+  "nickname": "용민"
 }
 ```
 
@@ -174,6 +174,7 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 
 - `mock`: `true`이면 FE는 화면 위에 "샘플 데이터" 띠를 띄운다.
 - 아직 한 번도 요약이 만들어지지 않은 분야는 `issues: []` (FE는 빈 결과 상태 표시).
+- 갱신 실패 여부는 별도 필드 없이 `generatedAt`으로 판단한다. FE는 `generatedAt`이 1시간 넘게 지났으면 "뉴스 갱신이 지연되고 있어요" 안내를 띄운다. (3.2도 같음)
 
 ### 3.2 `GET /api/news/categories/{category}` — 분야 페이지 (인증 불필요)
 
@@ -209,6 +210,7 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 }
 ```
 
+- 분야당 이슈는 최대 5개 (`rank_no` 순). 홈은 그중 1~3번.
 - 홈에서 제목을 눌러 들어온 경우 FE는 `issueId`가 일치하는 이슈를 펼친다 (예: `/category/IT_SCIENCE?open=501`).
 
 | 상태 | code | 상황 |
@@ -256,7 +258,7 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 | 상태 | code | 상황 |
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | 빈 질문, 500자 초과 |
-| 429 | `RATE_LIMIT_EXCEEDED` | 하루 질문 10회 초과 (자정 KST 기준 초기화, 거절된 질문도 포함) |
+| 429 | `RATE_LIMIT_EXCEEDED` | 하루 질문 10회 초과 (자정 KST 기준 초기화, 거절(`REJECTED`)된 질문은 포함, 실패(`FAILED`)한 질문은 제외) |
 
 ### 4.2 `GET /api/questions/{id}` — 질문 상태·결과 조회 (인증 필요)
 
@@ -410,3 +412,8 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 - **6분야 뉴스 수집**: 언론사 분야별 RSS를 30분마다 수집. 정치·경제·사회·생활/문화·스포츠는 연합뉴스, IT/과학은 전자신문. 제목·요약문·링크·언론사·날짜만 저장하고 7일 보관.
 - **부족한 기사 보완**: 질문과 관련된 기사가 DB에 없으면 네이버 뉴스 검색 API로 검색해 저장 후 답변. 그래도 없으면 "찾지 못했다"고 안내.
 - **AI 서비스**: 팀 AWS 계정에서 Bedrock을 쓸 수 있으면 Bedrock, 안 되면 AI 회사 API 직접 호출. 요약과 질문 답변 모두 같은 서비스를 쓰고, 평소 개발·테스트는 mock.
+
+## 8. 후속 논의 항목
+
+- 팀 AWS 계정의 Bedrock 모델 사용 가능 여부·서울 리전 모델·토큰 비용 확인
+- FE와 합의: 쿠키·같은 출처 구성(Nginx `/api` 프록시, CloudFront `/api/*` behavior), 폴링 2초·타임아웃 60초
