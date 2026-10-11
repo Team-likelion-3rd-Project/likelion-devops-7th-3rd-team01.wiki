@@ -19,7 +19,7 @@ AI 뉴스 브리핑 서비스의 개발 환경은 온프레미스(develop), 운�
 
 | 단계 | 환경 | 배포 대상 | 배포 방식(계획) |
 |---|---|---|---|
-| 1 | 온프레미스 VM, kubeadm 멀티노드 | develop | GitHub Actions → 테스트 → 멀티 아키텍처 이미지 빌드 → GHCR push(커밋 SHA 태그) → 클러스터 안 self-hosted runner가 개발 클러스터에 적용 |
+| 1 | 온프레미스 VM, kubeadm 멀티노드 | develop | GitHub Actions → 테스트 → 이미지 빌드 → GHCR push(커밋 SHA 태그) → 클러스터 안 self-hosted runner가 개발 클러스터에 적용 |
 | 2 | AWS 3Tier, EC2 + kubeadm | main | GitHub Actions → 이미지 빌드 → EC2 클러스터 |
 | 3 | AWS EKS, Terraform | main | Terraform으로 환경 구성 + GitHub Actions로 앱 배포 |
 
@@ -58,15 +58,19 @@ Kubernetes 노드·제어 영역의 내부 통신 규칙은 별도 요구사항�
 
 | 항목 | 값 |
 |---|---|
-| 하이퍼바이저 | UTM (호스트 장비 미정) |
-| 노드 네트워크 | UTM 공유 네트워크 `192.168.64.0/24`, 노드는 고정 IP |
+| 하이퍼바이저 | VirtualBox |
+| 어댑터 1 | NAT. VM의 인터넷 접속(패키지·이미지 다운로드) |
+| 어댑터 2 | 호스트 전용 `192.168.56.0/24`, DHCP 비활성, 노드 고정 IP |
+| 노드 IP | k8s-cp `192.168.56.10`, k8s-worker1 `.11`, k8s-worker2 `.12` |
 | 파드 대역 | `10.244.0.0/16` |
 | 서비스 대역 | `10.96.0.0/12` (kubeadm 기본값) |
 | CNI | Calico |
 | 외부 노출 | ingress-nginx(NodePort). `/` → 프론트, `/api/*` → API |
-| 팀원 접속 | 미정 (같은 네트워크 또는 VPN) |
+| 팀원 접속 | 미정 (VPN 검토) |
 
-- 파드 대역은 노드 대역(`192.168.64.x`)과 겹치지 않도록 `10.244.0.0/16`으로 지정합니다. 겹치면 라우팅이 꼬입니다.
+- 노드 간 통신은 호스트 전용 네트워크를 사용합니다. 공유기와 무관해 장소가 바뀌어도 노드 IP가 유지됩니다.
+- VirtualBox NAT는 모든 VM에 같은 IP(`10.0.2.15`)를 주므로, kubelet에 `--node-ip`로 호스트 전용 IP를 지정해 노드 주소가 겹치지 않게 합니다.
+- 파드 대역은 노드 대역(`192.168.56.x`)과 겹치지 않도록 `10.244.0.0/16`으로 지정합니다. 겹치면 라우팅이 꼬입니다.
 - 온프레미스 대역은 AWS VPC(`10.20.0.0/16`)와도 겹치지 않습니다. 두 환경을 VPN으로 직접 연결하지 않으며, 온프레미스에서 AWS로는 S3 백업 업로드만 나갑니다.
 - 화면과 API가 같은 출처(Nginx가 `/api/*`를 백엔드로 프록시)이므로 온프레미스에서는 CORS가 필요하지 않습니다.
 - `/actuator/*`는 Ingress에 연결하지 않고 클러스터 내부에서만 접근합니다. 메트릭·커밋 SHA 같은 내부 정보가 외부에 노출되지 않게 하기 위해서입니다.
@@ -82,11 +86,19 @@ Kubernetes 노드·제어 영역의 내부 통신 규칙은 별도 요구사항�
 
 ### 온프레미스 (develop)
 
+| 항목 | 값 |
+|---|---|
+| 호스트 | 노트북 1대 (AMD Ryzen 5, 6코어 12스레드, 32GB, Windows) |
+| 하이퍼바이저 | VirtualBox (Hyper-V 비활성 상태에서 직접 실행) |
+| OS | Ubuntu Server 24.04 LTS (amd64) |
+| 컨테이너 런타임 | containerd 2.4 (SystemdCgroup 사용) |
+| Kubernetes | v1.35 (kubeadm·kubelet·kubectl 버전 고정) |
+
 | 노드 | 역할 | vCPU | RAM | 디스크 | IP |
 |---|---|---|---|---|---|
-| k8s-cp | control plane, self-hosted runner | 2 | 4GB | 30GB | 192.168.64.10 |
-| k8s-worker1 | worker | 2 | 4GB | 30GB | 192.168.64.11 |
-| k8s-worker2 | worker | 2 | 4GB | 30GB | 192.168.64.12 |
+| k8s-cp | control plane, self-hosted runner | 2 | 4GB | 40GB | 192.168.56.10 |
+| k8s-worker1 | worker | 2 | 6GB | 40GB | 192.168.56.11 |
+| k8s-worker2 | worker | 2 | 6GB | 40GB | 192.168.56.12 |
 
 | 워크로드 | 종류 | 비고 |
 |---|---|---|
@@ -95,9 +107,9 @@ Kubernetes 노드·제어 영역의 내부 통신 규칙은 별도 요구사항�
 | 요약 갱신 배치 | CronJob | `concurrencyPolicy: Forbid`로 중복 실행 방지 |
 | 프론트 | Deployment (Nginx) | 정적 파일 + `/api/*` 프록시 |
 
-- OS: Ubuntu Server 24.04 ARM64, 런타임: containerd.
-- 사양은 호스트 메모리 확인 후 확정합니다. control plane은 최소 2 vCPU·2GB가 필요합니다.
-- 온프레미스 VM은 ARM64, AWS는 amd64이므로 이미지는 amd64 + arm64 멀티 아키텍처로 빌드합니다.
+- 호스트 CPU가 x86(amd64)이라 AWS EC2와 같은 이미지를 그대로 사용합니다.
+- 앱·DB·모니터링은 워커에 올라가므로 워커에 RAM을 더 배정합니다. 디스크는 사용한 만큼만 커지는 가변 크기입니다.
+- swap은 비활성화합니다. kubelet이 메모리를 정확히 계산해 파드를 배치하기 위해서입니다.
 - 온프레미스는 5주차에 KEDA를 설치하기 전까지 워커 수를 고정으로 운영합니다.
 
 ## 데이터 계층
@@ -159,7 +171,7 @@ Kubernetes 노드·제어 영역의 내부 통신 규칙은 별도 요구사항�
 
 ### 온프레미스 (develop)
 
-develop 변경 → 테스트 → 멀티 아키텍처 이미지 빌드 → GHCR에 커밋 SHA 태그로 push → control plane VM의 self-hosted runner가 클러스터에 적용 → `kubectl rollout status`로 확인, 실패 시 팀 채널 알림.
+develop 변경 → 테스트 → 이미지 빌드 → GHCR에 커밋 SHA 태그로 push → control plane VM의 self-hosted runner가 클러스터에 적용 → `kubectl rollout status`로 확인, 실패 시 팀 채널 알림.
 
 - 온프레미스 VM은 외부에서 접근할 수 없으므로, 클러스터 안의 runner가 GitHub에서 작업을 받아오는 방식을 사용합니다.
 - 브랜치·승인·롤백 정책은 [배포 가이드](배포-가이드)를 따릅니다.
@@ -210,7 +222,7 @@ develop 변경 → 테스트 → 멀티 아키텍처 이미지 빌드 → GHCR�
 - Redis 복제는 비동기이므로 작업 유실·중복 처리 방지 설계가 별도로 필요합니다.
 - 이 문서는 클라우드 설계 중심이며 온프레미스 상세·앱 인증·화면 설계는 각 담당이 보완합니다.
 - 온프레미스 control plane도 1대라 단일 장애 지점입니다. control plane 장애 시 클러스터 관리가 멈추지만 실행 중인 파드는 유지됩니다.
-- 온프레미스 VM이 개인 노트북에서 실행되면 노트북이 꺼질 때 개발 환경과 self-hosted runner도 함께 멈춥니다.
+- 온프레미스는 노트북 1대에서 실행되므로, 노트북이 꺼지거나 절전에 들어가면 개발 환경과 self-hosted runner가 함께 멈춥니다. 호스트는 전원 연결 시 절전을 해제해 운영합니다.
 - 온프레미스에는 클라우드 로드밸런서가 없어 Ingress를 NodePort로 노출합니다.
 - 온프레미스는 HTTP로 서비스하므로 운영과 쿠키 보안 설정(`COOKIE_SECURE`)이 다릅니다.
 
