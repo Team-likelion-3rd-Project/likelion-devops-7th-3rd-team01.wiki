@@ -134,7 +134,9 @@ erDiagram
 
 인덱스: `(category, generated_at)`. 분야별로 가장 최근 `generated_at`의 이슈들을 보여준다. 갱신에 실패하면 새 행이 생기지 않으므로 직전 요약이 그대로 보인다.
 
-Redis에는 홈·분야 응답을 캐시만 한다 (TTL 30분). Redis가 죽으면 DB에서 바로 읽는다.
+Redis는 홈·분야 응답 캐시(TTL 30분)와 질문 ID 대기열에 사용한다. Redis 장애 시 요약 조회는 DB에서 바로 읽는다.
+
+질문의 실제 상태는 DB의 `questions`가 기준이다. API는 질문을 `PENDING`으로 저장하고 Redis 대기열에 ID를 넣는다. 워커는 질문 상태를 `PENDING`→`PROCESSING`으로 전환해 중복 처리를 방지한다. 30초 넘게 `PENDING`인 질문은 대기열에 다시 넣고, 60초 넘게 끝나지 않은 질문은 `FAILED`로 처리한다. Redis 장애 중에는 DB 상태를 유지하고 복구 후 재투입하며, 상세 흐름은 [API 명세](API-Specification)의 질문 API를 따른다.
 
 ## 마이그레이션 (Flyway)
 | 버전 | 내용 |
