@@ -416,4 +416,4 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 ## 8. 후속 논의 항목
 
 - 팀 AWS 계정의 Bedrock 모델 사용 가능 여부·서울 리전 모델·토큰 비용 확인
-- FE와 합의: 쿠키·같은 출처 구성(Nginx `/api` 프록시, CloudFront `/api/*` behavior), 폴링 2초·타임아웃 60초
+- FE 연동 검증: 온프레미스는 Nginx `/api` 프록시, AWS는 `https://app.{도메인}`과 `https://api.{도메인}` 분리. 같은 상위 도메인·HTTPS, CORS credentials 및 쿠키 포함 요청 적용. CloudFront `/api/*` 프록시는 사용하지 않음. 실제 도메인·인증서 연결 후 로그인·폴링 2초·타임아웃 60초 검증.
