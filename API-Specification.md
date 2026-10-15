@@ -1,11 +1,16 @@
-# API 명세서 — AI 뉴스 브리핑 서비스
+# API 명세서 — AI 뉴스 브리핑 서비스 (IT)
 
 | 항목 | 내용 |
 |------|------|
 | 서비스 | AI 뉴스 브리핑 서비스 (백엔드 파트) |
+| 범위 | **IT 뉴스 6개 분야** (AI, IT 일반, 모바일/통신, 컴퓨터, 인터넷, 과학) |
 | 인증 | JWT를 **httpOnly 쿠키**(`ACCESS_TOKEN`)로 전달 / 홈·분야 요약 조회는 인증 불필요 |
 | Base URL (로컬) | `http://localhost:8080` |
 | 데이터 형식 | JSON (`Content-Type: application/json`) |
+
+> **변경 (10/14)**: 분야를 일반 뉴스 6개(정치·경제·사회·생활/문화·IT/과학·스포츠)에서 **IT 안의 6개 분야**로 바꿨다. 홈 카드 수(6장)는 같다. 후보 기능이던 **저장한 기사 API(옛 5.3~5.5)는 제외**했다. AI 모델은 Bedrock Nova Lite로 제안됨 (7장, 검증 전).
+>
+> **변경 (10/15)**: FE 제안으로 분야에서 **게임(`GAME`)을 빼고 AI(`AI`)를 추가**했다 (AI가 홈 첫 카드). 분야 이슈에 **`keyPoints`·`timeline`·`glossary`**, 홈 이슈에 **`summary`**를 추가했다. `summary`는 한 줄 요약이다. 마이페이지 **저장한 기사**(5.3~5.6)를 다시 추가했다.
 
 ---
 
@@ -36,16 +41,16 @@
   }
   ```
 - 날짜·시간은 ISO 8601 + 오프셋 (`2026-10-07T11:30:00+09:00`). "10시간 전" 같은 상대 표기는 FE가 만든다.
-- 분야(category)는 아래 코드로 주고받는다. 한글 이름은 응답의 `categoryName`에만 넣는다.
+- 분야(category)는 아래 코드로 주고받는다. 한글 이름은 응답의 `categoryName`에만 넣는다. 홈 카드는 이 표의 순서대로 온다.
 
 | code | 이름 |
 |------|------|
-| `POLITICS` | 정치 |
-| `ECONOMY` | 경제 |
-| `SOCIETY` | 사회 |
-| `LIFE_CULTURE` | 생활/문화 |
-| `IT_SCIENCE` | IT/과학 |
-| `SPORTS` | 스포츠 |
+| `AI` | AI |
+| `IT_GENERAL` | IT 일반 |
+| `MOBILE_TELECOM` | 모바일/통신 |
+| `COMPUTER` | 컴퓨터 |
+| `INTERNET` | 인터넷 |
+| `SCIENCE` | 과학 |
 
 ---
 
@@ -148,24 +153,31 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 
 요약은 서버가 30분마다 미리 만들어 둔다. 조회 API는 저장된 결과만 돌려주므로 AI를 호출하지 않는다. 갱신에 실패하면 직전 요약을 그대로 돌려준다.
 
+- 응답은 Redis에 캐시한다 (캐시 우선, 없으면 DB, TTL 30분). 요약 배치가 끝나면 캐시를 비우므로 새 요약은 바로 보인다.
+- Redis가 죽어도 DB에서 읽어 정상 응답한다 (응답 시간만 늘어남).
+
 ### 3.1 `GET /api/news/home` — 홈 (인증 불필요)
 
-6개 분야 카드. 분야마다 이슈 제목 3개.
+6개 분야 카드. 분야마다 이슈 제목 3개. 분야 순서는 위 분야 코드표 순서.
 
 **응답 (200 OK)**
 
 ```json
 {
-  "generatedAt": "2026-10-07T11:30:00+09:00",
+  "generatedAt": "2026-10-14T11:30:00+09:00",
   "mock": false,
   "categories": [
     {
-      "category": "IT_SCIENCE",
-      "categoryName": "IT/과학",
+      "category": "AI",
+      "categoryName": "AI",
       "issues": [
-        { "issueId": 501, "title": "클라우드 서비스 수요 급증" },
-        { "issueId": 502, "title": "..." },
-        { "issueId": 503, "title": "..." }
+        {
+          "issueId": 501,
+          "title": "AI 기본법 시행령 확정…고영향 AI 사업자 의무 구체화",
+          "summary": "채용·의료·금융 등 고영향 분야 AI는 위험 관리와 설명 의무를 지게 됐어요."
+        },
+        { "issueId": 502, "title": "...", "summary": "..." },
+        { "issueId": 503, "title": "...", "summary": "..." }
       ]
     }
   ]
@@ -173,6 +185,7 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 ```
 
 - `mock`: `true`이면 FE는 화면 위에 "샘플 데이터" 띠를 띄운다.
+- `summary`: 한 줄 요약. FE는 분야마다 1번 이슈에만 보여 준다.
 - 아직 한 번도 요약이 만들어지지 않은 분야는 `issues: []` (FE는 빈 결과 상태 표시).
 - 갱신 실패 여부는 별도 필드 없이 `generatedAt`으로 판단한다. FE는 `generatedAt`이 1시간 넘게 지났으면 "뉴스 갱신이 지연되고 있어요" 안내를 띄운다. (3.2도 같음)
 
@@ -182,27 +195,39 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 
 | 파라미터 | 위치 | 타입 | 필수 | 설명 |
 |---|---|---|---|---|
-| `category` | path | String | Y | 분야 코드 (`IT_SCIENCE` 등) |
+| `category` | path | String | Y | 분야 코드 (`AI` 등) |
 
 **응답 (200 OK)**
 
 ```json
 {
-  "generatedAt": "2026-10-07T11:30:00+09:00",
+  "generatedAt": "2026-10-14T11:30:00+09:00",
   "mock": false,
-  "category": "IT_SCIENCE",
-  "categoryName": "IT/과학",
+  "category": "AI",
+  "categoryName": "AI",
   "issues": [
     {
       "issueId": 501,
-      "title": "클라우드 서비스 수요 급증",
-      "summary": "클라우드 시장이 확대되면서...",
+      "title": "AI 기본법 시행령 확정…고영향 AI 사업자 의무 구체화",
+      "summary": "채용·의료·금융 등 고영향 분야 AI는 위험 관리와 설명 의무를 지게 됐어요.",
+      "keyPoints": [
+        "고영향 AI의 범위를 채용, 대출 심사, 의료 진단 등으로 명시",
+        "생성형 AI 결과물에는 AI가 만들었다는 표시 의무화",
+        "계도 기간 1년을 두고 과태료 부과는 유예"
+      ],
+      "timeline": [
+        { "date": "2026-10-13", "text": "AI 기본법 시행령 국무회의 의결" },
+        { "date": "2026-10-14", "text": "AI 기본법 시행령 확정, 고영향 AI 기준 나왔다" }
+      ],
+      "glossary": [
+        { "term": "고영향 AI", "description": "사람의 생명·안전·기본권에 큰 영향을 줄 수 있는 분야에 쓰이는 AI예요." }
+      ],
       "sources": [
         {
-          "press": "한국경제",
-          "title": "클라우드 시장 전망...",
-          "url": "https://n.news.naver.com/...",
-          "publishedAt": "2026-10-07T01:20:00+09:00"
+          "press": "전자신문",
+          "title": "AI 기본법 시행령 확정, 고영향 AI 기준 나왔다",
+          "url": "https://www.etnews.com/...",
+          "publishedAt": "2026-10-14T01:20:00+09:00"
         }
       ]
     }
@@ -211,11 +236,15 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 ```
 
 - 분야당 이슈는 최대 5개 (`rank_no` 순). 홈은 그중 1~3번.
-- 홈에서 제목을 눌러 들어온 경우 FE는 `issueId`가 일치하는 이슈를 펼친다 (예: `/category/IT_SCIENCE?open=501`).
+- `summary`: 한 줄 요약. `keyPoints`: 핵심 포인트 (3개 안팎).
+- `timeline`: 전개 흐름. **근거 기사(`sources`)의 발행일(`date`, YYYY-MM-DD, KST)과 제목(`text`)으로 만든다** (오래된 순). AI가 기사에 없는 날짜·사건을 지어내지 않게 AI에게 맡기지 않는다. 발행일 없는 기사는 빠지므로 **빈 배열일 수 있다** → FE는 빈 배열이면 영역을 숨긴다.
+- `glossary`: 용어 풀이. 풀 용어가 없으면 **빈 배열일 수 있다**.
+- mock일 때: `summary`는 `[샘플] ` + 기사 소개글 첫 문장, `keyPoints`는 이어지는 문장(최대 3개), `glossary`는 고정 예시 1개.
+- 홈에서 제목을 눌러 들어온 경우 FE는 `issueId`가 일치하는 이슈를 펼친다 (예: `/category/AI?open=501`).
 
 | 상태 | code | 상황 |
 |---|---|---|
-| 404 | `NOT_FOUND` | 없는 분야 코드 |
+| 404 | `NOT_FOUND` | 없는 분야 코드 (옛 코드 `POLITICS`, `GAME` 등 포함) |
 
 ---
 
@@ -268,19 +297,19 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 {
   "questionId": 123,
   "status": "COMPLETED",
-  "query": "클라우드 기업 전망 알려줘",
-  "answer": "최근 클라우드 시장은 AI 인프라 수요로 인해...",
+  "query": "요즘 AI 반도체 시장 어때?",
+  "answer": "최근 AI 반도체 시장은 데이터센터 수요로 인해...",
   "sources": [
     {
       "press": "전자신문",
-      "title": "AI 인프라 투자 확대...",
-      "url": "https://...",
-      "publishedAt": "2026-10-07T09:00:00+09:00"
+      "title": "AI 반도체 투자 확대...",
+      "url": "https://www.etnews.com/...",
+      "publishedAt": "2026-10-14T09:00:00+09:00"
     }
   ],
   "saved": false,
-  "createdAt": "2026-10-07T11:00:00+09:00",
-  "completedAt": "2026-10-07T11:00:08+09:00"
+  "createdAt": "2026-10-14T11:00:00+09:00",
+  "completedAt": "2026-10-14T11:00:08+09:00"
 }
 ```
 
@@ -317,7 +346,7 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 
 ## 5. 마이페이지 (MyPage) API
 
-목록은 최신순. 페이지 크기는 고정(`size=20`), `page`는 0부터.
+마이페이지는 **질문 기록**, **저장한 질문**, **저장한 기사** 세 구역이다. 목록은 최신순. 페이지 크기는 고정(`size=20`), `page`는 0부터.
 
 ### 5.1 `GET /api/mypage/questions?page=0` — 질문 기록 (인증 필요)
 
@@ -328,10 +357,10 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
   "questions": [
     {
       "questionId": 123,
-      "query": "클라우드 기업 전망 알려줘",
+      "query": "요즘 AI 반도체 시장 어때?",
       "status": "COMPLETED",
       "saved": true,
-      "createdAt": "2026-10-07T11:00:00+09:00"
+      "createdAt": "2026-10-14T11:00:00+09:00"
     }
   ],
   "hasNext": false
@@ -342,51 +371,76 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 
 응답 형태는 5.1과 같고, `saved: true`인 질문만 저장한 순서(최신순)로 준다. 상세는 `GET /api/questions/{id}`로 본다.
 
-### 5.3 `POST /api/mypage/saved-articles` — 기사 저장 (인증 필요, 후보 기능)
+
+### 5.3 `PUT /api/saved-articles` — 근거 기사 저장 (인증 필요)
+
+분야 페이지의 근거 기사(`sources` 항목) 하나를 저장한다. 요청 본문은 `sources` 항목을 그대로 보낸다. 여러 번 호출해도 결과가 같다 (이미 저장한 기사면 그대로 성공). 원본 기사는 7일 뒤 지워지므로 저장할 때 내용을 복사해 둔다.
 
 **요청**
 
 | 파라미터 | 위치 | 타입 | 필수 | 설명 |
 |---|---|---|---|---|
 | `title` | body | String | Y | 기사 제목, 최대 255자 |
-| `url` | body | String | Y | 원문 링크, `http(s)://`, 최대 512자 |
-| `press` | body | String | N | 언론사명 |
-| `publishedAt` | body | String | N | 보도 시각 (ISO 8601) |
-
-**응답 (201 Created)**
+| `url` | body | String | Y | 기사 주소, `http://` 또는 `https://`로 시작, 최대 512자 |
+| `press` | body | String | N | 언론사, 최대 100자 |
+| `publishedAt` | body | String | N | 발행 시각 (ISO 8601 + 오프셋) |
 
 ```json
-{ "savedArticleId": 1 }
+{
+  "press": "전자신문",
+  "title": "AI 기본법 시행령 확정, 고영향 AI 기준 나왔다",
+  "url": "https://www.etnews.com/20261014000001",
+  "publishedAt": "2026-10-14T09:00:00+09:00"
+}
 ```
+
+**응답 (204 No Content)**
 
 | 상태 | code | 상황 |
 |---|---|---|
-| 400 | `VALIDATION_ERROR` | 형식·길이 오류 |
-| 409 | `DUPLICATE_ARTICLE` | 이미 저장한 기사 (같은 url) |
+| 400 | `VALIDATION_ERROR` | 제목·주소 없음, 길이 초과, `http(s)`가 아닌 주소 |
 
-### 5.4 `GET /api/mypage/saved-articles?page=0` — 저장한 기사 (인증 필요, 후보 기능)
+### 5.4 `DELETE /api/saved-articles?url={기사 주소}` — 저장 해제 (인증 필요)
+
+`url`은 URL 인코딩해서 보낸다 (`encodeURIComponent`).
+
+**응답 (204 No Content)**
+
+| 상태 | code | 상황 |
+|---|---|---|
+| 404 | `NOT_FOUND` | 저장하지 않은 기사 |
+
+### 5.5 `GET /api/saved-articles/urls` — 저장한 기사 주소 목록 (인증 필요)
+
+분야 페이지에서 근거 기사마다 저장 버튼을 채워 그릴지 판단할 때 쓴다. 분야 응답은 모든 사용자가 같이 쓰는 캐시라 사용자별 저장 여부를 넣지 않는다.
+
+**응답 (200 OK)**
+
+```json
+{ "urls": ["https://www.etnews.com/20261014000001"] }
+```
+
+### 5.6 `GET /api/mypage/saved-articles?page=0` — 저장한 기사 목록 (인증 필요)
+
+최근에 저장한 순.
 
 **응답 (200 OK)**
 
 ```json
 {
-  "savedArticles": [
+  "articles": [
     {
-      "savedArticleId": 1,
-      "title": "클라우드 시장 전망...",
-      "url": "https://...",
-      "press": "한국경제",
-      "publishedAt": "2026-10-07T01:20:00+09:00",
-      "savedAt": "2026-10-07T12:00:00+09:00"
+      "savedArticleId": 7,
+      "press": "전자신문",
+      "title": "AI 기본법 시행령 확정, 고영향 AI 기준 나왔다",
+      "url": "https://www.etnews.com/20261014000001",
+      "publishedAt": "2026-10-14T09:00:00+09:00",
+      "savedAt": "2026-10-15T14:00:00+09:00"
     }
   ],
   "hasNext": false
 }
 ```
-
-### 5.5 `DELETE /api/mypage/saved-articles/{id}` — 저장한 기사 삭제 (인증 필요, 후보 기능)
-
-**응답 (204 No Content)** / 본인 것이 아니거나 없으면 `404 NOT_FOUND`
 
 ---
 
@@ -399,7 +453,6 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 | 401 | `UNAUTHORIZED` | 쿠키 없음, 토큰이 유효하지 않거나 만료 |
 | 404 | `NOT_FOUND` | 없는 리소스 또는 다른 사용자의 리소스 |
 | 409 | `DUPLICATE_EMAIL` | 이미 가입된 이메일 |
-| 409 | `DUPLICATE_ARTICLE` | 이미 저장한 기사 |
 | 429 | `RATE_LIMIT_EXCEEDED` | 하루 질문 10회 초과 |
 | 500 | `INTERNAL_SERVER_ERROR` | 서버 내부 오류 |
 
@@ -409,11 +462,27 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 
 ## 7. 결정 사항
 
-- **6분야 뉴스 수집**: 언론사 분야별 RSS를 30분마다 수집. 정치·경제·사회·생활/문화·스포츠는 연합뉴스, IT/과학은 전자신문. 제목·요약문·링크·언론사·날짜만 저장하고 7일 보관.
-- **부족한 기사 보완**: 질문과 관련된 기사가 DB에 없으면 네이버 뉴스 검색 API로 검색해 저장 후 답변. 그래도 없으면 "찾지 못했다"고 안내.
-- **AI 서비스**: 팀 AWS 계정에서 Bedrock을 쓸 수 있으면 Bedrock, 안 되면 AI 회사 API 직접 호출. 요약과 질문 답변 모두 같은 서비스를 쓰고, 평소 개발·테스트는 mock.
+- **IT 6분야 뉴스 수집**: 전자신문 분야별 RSS를 30분마다 수집한다. 제목·요약문·링크·언론사·날짜만 저장하고 7일 보관. 요약에는 최근 48시간 기사를 쓴다.
+
+  | 분야 | RSS (rss.etnews.com) |
+  |---|---|
+  | AI | `04046.xml` (AI·SW > AI) |
+  | 모바일/통신 | `03033.xml` (통신) |
+  | 컴퓨터 | `04043.xml` (SW) |
+  | 인터넷 | `60.xml` (플랫폼/유통) |
+  | 과학 | `20.xml` (과학) |
+  | IT 일반 | `03.xml`, `04.xml`, `06.xml` (IT·SW·전자 상위 피드) |
+
+  같은 기사(URL)는 한 분야에만 저장된다. IT 일반은 상위 피드라 다른 분야 기사가 섞여 있으므로 **맨 마지막에 수집**해서, 세부 분야에 들어가지 않은 기사만 IT 일반이 갖는다.
+- **부족한 기사 보완**: 질문과 관련된 기사가 DB에 없으면 네이버 뉴스 검색 API로 검색해 답변 (검색 결과에는 분야가 없어 DB에 저장하지 않는다). 그래도 없으면 "찾지 못했다"고 안내.
+- **AI 서비스 (검증 전 제안, 10/14 CL)**: Amazon Bedrock **Nova Lite**. 서울 리전(`ap-northeast-2`)에서 교차 리전 추론으로 호출한다. 한국어 요약·출처 정확성·응답 형식을 확인한 뒤 확정하고, 품질이 부족하면 Nova Pro와 비교한다. Bedrock을 쓸 수 없으면 AI 회사 API 직접 호출.
+  - 요약과 질문 답변 모두 같은 모델을 쓴다. 전환은 `AI_MODE=mock | bedrock` (docs/env.md).
+  - 실제 AI는 **점검일에만** 켠다: 4주차 점검·6주차 리허설·발표, 각 최대 4시간 (총 12시간). 개발·부하 테스트는 mock.
+  - 예상 사용량: 질문 150건 포함 입력 약 160만·출력 약 29만 토큰 (추가 테스트·재시도 별도).
+- **저장한 기사**: 10/14에 뺐다가 10/15 FE 화면(마이페이지 탭)에 맞춰 다시 넣었다. 분야 페이지의 근거 기사 하나에 저장 버튼이 붙는다 (5.3~5.6). 테이블은 V2에서 지우고 V4에서 다시 만들었다.
 
 ## 8. 후속 논의 항목
 
-- 팀 AWS 계정의 Bedrock 모델 사용 가능 여부·서울 리전 모델·토큰 비용 확인
-- FE 연동 검증: 온프레미스는 Nginx `/api` 프록시, AWS는 `https://app.{도메인}`과 `https://api.{도메인}` 분리. 같은 상위 도메인·HTTPS, CORS credentials 및 쿠키 포함 요청 적용. CloudFront `/api/*` 프록시는 사용하지 않음. 실제 도메인·인증서 연결 후 로그인·폴링 2초·타임아웃 60초 검증.
+- 팀 AWS 계정의 Nova Lite 호출 권한 확인 → 한국어 요약 품질 검증 후 모델 확정 (4주차 점검 전)
+- FE와 합의: 새 분야 코드, 쿠키·같은 출처 구성(Nginx `/api` 프록시, CloudFront `/api/*` behavior), 폴링 2초·타임아웃 60초
+- IT가 아닌 뉴스 질문(예: 정치)을 거절할지, 네이버 검색으로 답할지
