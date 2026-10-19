@@ -3,7 +3,7 @@
 | 항목 | 내용 |
 |------|------|
 | 서비스 | AI 뉴스 브리핑 서비스 (백엔드 파트) |
-| 범위 | **IT 뉴스 6개 분야** (AI, IT 일반, 모바일/통신, 컴퓨터, 인터넷, 과학) |
+| 범위 | **IT 뉴스 6개 분야** (AI, IT 일반, 모바일/통신, 컴퓨터, 보안, 과학) |
 | 인증 | JWT를 **httpOnly 쿠키**(`ACCESS_TOKEN`)로 전달 / 홈·분야 요약 조회는 인증 불필요 |
 | Base URL (로컬) | `http://localhost:8080` |
 | 데이터 형식 | JSON (`Content-Type: application/json`) |
@@ -11,6 +11,10 @@
 > **변경 (10/14)**: 분야를 일반 뉴스 6개(정치·경제·사회·생활/문화·IT/과학·스포츠)에서 **IT 안의 6개 분야**로 바꿨다. 홈 카드 수(6장)는 같다. 후보 기능이던 **저장한 기사 API(옛 5.3~5.5)는 제외**했다. AI 모델은 Bedrock Nova Lite로 제안됨 (7장, 검증 전).
 >
 > **변경 (10/15)**: FE 제안으로 분야에서 **게임(`GAME`)을 빼고 AI(`AI`)를 추가**했다 (AI가 홈 첫 카드). 분야 이슈에 **`keyPoints`·`timeline`·`glossary`**, 홈 이슈에 **`summary`**를 추가했다. `summary`는 한 줄 요약이다. 마이페이지 **저장한 기사**(5.3~5.6)를 다시 추가했다.
+>
+> **변경 (10/15 회의)**: 분야에서 **인터넷(`INTERNET`)을 빼고 보안(`SECURITY`)을 추가**했다. 순서는 AI → IT 일반 → 모바일/통신 → 컴퓨터 → 보안 → 과학. 플랫폼·유통 피드(`60`)는 더 이상 수집하지 않는다.
+>
+> **변경 (10/19, M3-7)**: 실제 응답과 대조해 예시를 맞췄다 (홈·분야·질문·마이페이지·저장 기사·인증, 필드 차이 0건). 401·400 에러 예시 추가. 외부 검색 API(네이버)를 쓰지 않기로 해 관련 설명을 지웠다. `/actuator/prometheus`는 M4 예정으로 표시.
 
 ---
 
@@ -33,13 +37,23 @@
 
 ### 응답 형식
 
-- 실패 응답은 모두 아래 형태를 따른다.
+- 실패 응답은 모두 아래 형태를 따른다. `error`는 화면에 그대로 보여줄 문구, `code`는 FE가 분기할 때 쓰는 값이다 (전체 목록은 6장).
   ```json
   {
     "error": "사용자에게 보여줄 메시지",
     "code": "ERROR_CODE"
   }
   ```
+- **401 예시** — 쿠키가 없거나 토큰이 만료된 상태로 로그인이 필요한 API를 호출 (FE는 로그인 팝업)
+  ```json
+  { "error": "로그인이 필요합니다.", "code": "UNAUTHORIZED" }
+  ```
+  로그인 실패는 같은 401이지만 code가 다르다: `{ "error": "이메일 또는 비밀번호가 올바르지 않습니다.", "code": "INVALID_CREDENTIALS" }`
+- **400 예시** — 입력값 검증 실패. 여러 항목이 틀려도 **첫 번째 오류 하나**만 `error`에 담는다
+  ```json
+  { "error": "질문을 입력해 주세요.", "code": "VALIDATION_ERROR" }
+  ```
+  JSON 형식이 깨졌거나 숫자 자리에 글자가 온 경우(예: `/api/questions/abc`): `{ "error": "요청 형식이 올바르지 않습니다.", "code": "VALIDATION_ERROR" }`
 - 날짜·시간은 ISO 8601 + 오프셋 (`2026-10-07T11:30:00+09:00`). "10시간 전" 같은 상대 표기는 FE가 만든다.
 - 분야(category)는 아래 코드로 주고받는다. 한글 이름은 응답의 `categoryName`에만 넣는다. 홈 카드는 이 표의 순서대로 온다.
 
@@ -49,7 +63,7 @@
 | `IT_GENERAL` | IT 일반 |
 | `MOBILE_TELECOM` | 모바일/통신 |
 | `COMPUTER` | 컴퓨터 |
-| `INTERNET` | 인터넷 |
+| `SECURITY` | 보안 |
 | `SCIENCE` | 과학 |
 
 ---
@@ -61,12 +75,22 @@
 | GET | `/actuator/health/liveness` | Liveness Probe. 앱 프로세스 생존 여부 |
 | GET | `/actuator/health/readiness` | Readiness Probe. DB 연결 포함 준비 상태 |
 | GET | `/actuator/info` | 배포된 커밋 SHA·빌드 시각 |
-| GET | `/actuator/prometheus` | Prometheus 메트릭 (M4) |
+| GET | `/actuator/prometheus` | Prometheus 메트릭. **M4에서 추가 예정 (현재 404)** |
 
-**응답 (200 OK)** / 준비 안 됨이면 **503** + `"status": "DOWN"`
+**liveness·readiness 응답 (200 OK)** / 준비 안 됨이면 **503** + `"status": "DOWN"`
 
 ```json
 { "status": "UP" }
+```
+
+**info 응답 (200 OK)** — `commit`은 CI가 이미지에 넣은 커밋 SHA (로컬 빌드는 `unknown`)
+
+```json
+{
+  "commit": "dc27a3fad5d5ade7c4bd4439717322d9f0bd60b7",
+  "build": { "artifact": "likelion-devops-7th-team01-backend", "name": "likelion-devops-7th-team01-backend",
+             "time": "2026-10-19T00:08:28.483Z", "version": "0.0.1-SNAPSHOT", "group": "com.likelion" }
+}
 ```
 
 > Redis는 readiness에 넣지 않는다. Redis가 죽어도 DB로 서비스가 계속되어야 하므로(M6 장애 시나리오), Redis 장애로 Pod가 트래픽에서 빠지면 안 된다.
@@ -244,7 +268,7 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 
 | 상태 | code | 상황 |
 |---|---|---|
-| 404 | `NOT_FOUND` | 없는 분야 코드 (옛 코드 `POLITICS`, `GAME` 등 포함) |
+| 404 | `NOT_FOUND` | 없는 분야 코드 (옛 코드 `POLITICS`, `GAME`, `INTERNET` 등 포함) |
 
 ---
 
@@ -469,12 +493,13 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
   | AI | `04046.xml` (AI·SW > AI) |
   | 모바일/통신 | `03033.xml` (통신) |
   | 컴퓨터 | `04043.xml` (SW) |
-  | 인터넷 | `60.xml` (플랫폼/유통) |
+  | 보안 | `04045.xml` (AI·SW > 보안) |
   | 과학 | `20.xml` (과학) |
   | IT 일반 | `03.xml`, `04.xml`, `06.xml` (IT·SW·전자 상위 피드) |
 
   같은 기사(URL)는 한 분야에만 저장된다. IT 일반은 상위 피드라 다른 분야 기사가 섞여 있으므로 **맨 마지막에 수집**해서, 세부 분야에 들어가지 않은 기사만 IT 일반이 갖는다.
-- **부족한 기사 보완**: 질문과 관련된 기사가 DB에 없으면 네이버 뉴스 검색 API로 검색해 답변 (검색 결과에는 분야가 없어 DB에 저장하지 않는다). 그래도 없으면 "찾지 못했다"고 안내.
+- **질문 방식 (10/15 회의)**: 자유 입력으로 받되 **뉴스(기사)에 관한 질문만** 답한다. 질문으로 기사를 찾아 그 기사만 근거로 답하고, 뉴스와 무관한 질문(코드 작성·번역·잡담 등)은 `REJECTED`로 거절한다. 이슈를 골라 질문하는 방식은 하지 않는다.
+- **질문 근거 (10/16 결정)**: 질문 답변은 서비스가 수집한 전자신문 IT 기사(최근 7일) 범위 안에서만 한다. **외부 검색 API(네이버 등)는 쓰지 않는다** — 네이버 검색 API가 NAVER API Hub로 옮겨지며 결제수단 등록이 필수가 됐다. 관련 기사가 없으면 AI를 부르지 않고 "관련 기사를 찾지 못했다"고 안내.
 - **AI 서비스 (검증 전 제안, 10/14 CL)**: Amazon Bedrock **Nova Lite**. 서울 리전(`ap-northeast-2`)에서 교차 리전 추론으로 호출한다. 한국어 요약·출처 정확성·응답 형식을 확인한 뒤 확정하고, 품질이 부족하면 Nova Pro와 비교한다. Bedrock을 쓸 수 없으면 AI 회사 API 직접 호출.
   - 요약과 질문 답변 모두 같은 모델을 쓴다. 전환은 `AI_MODE=mock | bedrock` (docs/env.md).
   - 실제 AI는 **점검일에만** 켠다: 4주차 점검·6주차 리허설·발표, 각 최대 4시간 (총 12시간). 개발·부하 테스트는 mock.
@@ -485,4 +510,3 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 
 - 팀 AWS 계정의 Nova Lite 호출 권한 확인 → 한국어 요약 품질 검증 후 모델 확정 (4주차 점검 전)
 - FE와 합의: 새 분야 코드, 쿠키·같은 출처 구성(Nginx `/api` 프록시, CloudFront `/api/*` behavior), 폴링 2초·타임아웃 60초
-- IT가 아닌 뉴스 질문(예: 정치)을 거절할지, 네이버 검색으로 답할지
