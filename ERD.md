@@ -62,7 +62,7 @@ erDiagram
 
 - 시간 컬럼은 모두 `DATETIME`(UTC 저장, 응답 시 +09:00으로 변환).
 - 문자셋 `utf8mb4`.
-- 분야 코드(`category`): `AI`, `IT_GENERAL`, `MOBILE_TELECOM`, `COMPUTER`, `INTERNET`, `SCIENCE` (IT 6개 분야, docs/api-spec.md)
+- 분야 코드(`category`): `AI`, `IT_GENERAL`, `MOBILE_TELECOM`, `COMPUTER`, `SECURITY`, `SCIENCE` (IT 6개 분야, docs/api-spec.md)
 
 ## 유저: `users`
 | 컬럼 | 타입 | 비고 |
@@ -154,3 +154,4 @@ Redis에는 홈·분야 응답을 캐시만 한다 (키 `news:v2:home`, `news:v2
 | `V2` | IT 6개 분야로 변경: 옛 분야 데이터(`news_issues`, `news_articles`) 삭제, 저장한 기사 기능 제외로 `saved_articles` 삭제 |
 | `V3` | 분야 개편(`GAME` 제외, `AI` 추가): `GAME` 기사 삭제. 이슈 상세 필드 추가: 옛 `news_issues` 삭제 후 `key_points`·`timeline`·`glossary` 컬럼 추가 (다음 배치가 다시 채움) |
 | `V4` | 저장한 기사 기능 복구 (FE 마이페이지): `saved_articles` 다시 생성 |
+| `V5` | 분야 개편(`INTERNET` 제외, `SECURITY` 추가): `INTERNET` 기사·요약 삭제 |
