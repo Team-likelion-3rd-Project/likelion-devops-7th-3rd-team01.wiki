@@ -74,8 +74,10 @@
 |---|---|---|
 | GET | `/actuator/health/liveness` | Liveness Probe. 앱 프로세스 생존 여부 |
 | GET | `/actuator/health/readiness` | Readiness Probe. DB 연결 포함 준비 상태 |
-| GET | `/actuator/info` | 배포된 커밋 SHA·빌드 시각 |
-| GET | `/actuator/prometheus` | Prometheus 메트릭. **M4에서 추가 예정 (현재 404)** |
+| GET | `/actuator/info` | 배포된 커밋 SHA (`commit`) |
+| GET | `/actuator/prometheus` | Prometheus 메트릭 (질문 대기열 길이, FAILED 수, 배치 소요 시간 등). 인그레스는 `/api`만 열어 클러스터 밖에서는 보이지 않는다 |
+
+- 모든 API 응답 헤더에 실행 중인 커밋 SHA가 `X-App-Version`으로 붙는다 (10/28). 클러스터 밖에서 배포 버전을 확인할 때 쓴다: `curl -sI https://api.{도메인}/api/news/home`
 
 **liveness·readiness 응답 (200 OK)** / 준비 안 됨이면 **503** + `"status": "DOWN"`
 
@@ -502,7 +504,8 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 - **질문 방식 (10/15 회의)**: 자유 입력으로 받되 **뉴스(기사)에 관한 질문만** 답한다. 질문으로 기사를 찾아 그 기사만 근거로 답하고, 뉴스와 무관한 질문(코드 작성·번역·잡담 등)은 `REJECTED`로 거절한다. 이슈를 골라 질문하는 방식은 하지 않는다.
 - **질문 근거 (10/16 결정)**: 질문 답변은 서비스가 수집한 전자신문 IT 기사(최근 7일) 범위 안에서만 한다. **외부 검색 API(네이버 등)는 쓰지 않는다** — 네이버 검색 API가 NAVER API Hub로 옮겨지며 결제수단 등록이 필수가 됐다. 관련 기사가 없으면 AI를 부르지 않고 "관련 기사를 찾지 못했다"고 안내.
 - **질문 검색 (10/22)**: MySQL 글자 검색으로 후보 15개(관련도 점수 3 이상) → AI가 답하면서 실제로 쓴 기사만 근거로 표시. 측정 결과는 위키 "질문 검색 정확도 측정"(docs/search-eval.md). 뜻만 같고 글자가 다른 질문은 못 찾는 한계가 있어, 필요하면 의미 검색을 추가한다.
-- **AI 서비스 (검증 전 제안, 10/14 CL)**: Amazon Bedrock **Nova Lite**. 서울 리전(`ap-northeast-2`)에서 교차 리전 추론으로 호출한다. 한국어 요약·출처 정확성·응답 형식을 확인한 뒤 확정하고, 품질이 부족하면 Nova Pro와 비교한다. Bedrock을 쓸 수 없으면 AI 회사 API 직접 호출.
+- **AI 서비스 (10/22 확정, M4-9)**: Amazon Bedrock **Claude Haiku 5.5** (Global 추론 프로파일 `global.anthropic.claude-haiku-5-5`, 서울 리전에서 호출). 처음 제안(10/14)은 Nova Lite였으나 비교 시험에서 Nova 2 Lite가 해요체·출처 표시를 지키지 못해 바꿨다 (위키 "성능 테스트" 3장). EKS에서는 앱 파드에만 권한을 주는 Pod Identity로 키 없이 호출한다.
+  - 질문 답변 범위 (10/29 운영 시험 후 보강): 날씨·교통 같은 생활 정보와 개인정보 요청은 거절, 답변은 한국어로 고정 (위키 "성능 테스트" 3장).
   - 요약과 질문 답변 모두 같은 모델을 쓴다. 전환은 `AI_MODE=mock | bedrock` (docs/env.md).
   - 실제 AI는 **점검일에만** 켠다: 4주차 점검·6주차 리허설·발표, 각 최대 4시간 (총 12시간). 개발·부하 테스트는 mock.
   - 예상 사용량: 질문 150건 포함 입력 약 160만·출력 약 29만 토큰 (추가 테스트·재시도 별도).
@@ -510,5 +513,5 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 
 ## 8. 후속 논의 항목
 
-- 팀 AWS 계정의 Nova Lite 호출 권한 확인 → 한국어 요약 품질 검증 후 모델 확정 (4주차 점검 전)
+- ~~팀 AWS 계정의 Nova Lite 호출 권한 확인 → 한국어 요약 품질 검증 후 모델 확정~~ → 10/22 Claude Haiku 5.5로 확정
 - FE와 합의: 새 분야 코드, 쿠키·같은 출처 구성(Nginx `/api` 프록시, CloudFront `/api/*` behavior), 폴링 2초·타임아웃 60초
