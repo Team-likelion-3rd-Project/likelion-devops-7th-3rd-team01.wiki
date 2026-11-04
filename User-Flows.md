@@ -69,15 +69,18 @@ API 경로는 API Specification 페이지 기준입니다.
 | 마이페이지 | 질문 기록 목록 | GET /api/mypage/questions?page=0 | questions[], hasNext |
 | 마이페이지 | 질문 삭제 | DELETE /api/questions/{id} | 204 |
 | 마이페이지 | 저장한 질문 목록 | GET /api/mypage/saved-questions?page=0 | 질문 기록과 같은 형식 |
-| 마이페이지 | 기사 저장·목록·삭제 | /api/mypage/saved-articles | 저장한 기사 탭 |
+| 분야 페이지 | 근거 기사 저장 | PUT /api/saved-articles | 저장 |
+| 분야 페이지 | 저장 여부 표시 | GET /api/saved-articles/urls | 저장한 기사 주소 목록 |
+| 마이페이지 | 저장한 기사 목록 | GET /api/mypage/saved-articles?page=0 | 저장한 기사 탭 |
+| 분야 페이지·마이페이지 | 기사 저장 해제 | DELETE /api/saved-articles?url={기사 주소} | 저장 해제 |
 
 질문 상태별 화면: PENDING·PROCESSING 처리 중 / COMPLETED 답과 근거 기사 / REJECTED 거절 안내 / FAILED 실패 안내 / 70초 초과 시 시간 초과 안내.
 
 ## 결정 사항
 - 화면은 정적 프론트로 분리한다. React SPA를 빌드한 정적 파일을 따로 배포한다.
-- 온프렘: Nginx가 화면을 서빙하고 /api/*를 백엔드로 프록시한다(같은 출처, CORS 불필요).
-- AWS: 화면은 app.{도메인} → CloudFront + S3, API는 api.{도메인} → ALB. 같은 사이트(같은 상위 도메인)이고 CORS로 화면 주소만 허용하며 credentials를 허용한다(API 명세 공통 규칙).
-- 환경별 API 주소: api.js에서 온프렘은 /api, AWS는 https://api.{도메인}으로 나눈다.
+- 온프렘: Nginx가 화면을 서빙하고, Ingress(Traefik)가 /api/*를 백엔드로 전달한다(같은 출처, CORS 불필요).
+- AWS: 화면은 app.{도메인} → CloudFront + S3. API도 같은 주소의 /api/*로 요청하고, CloudFront가 /api/*를 api.{도메인}(ALB)로 전달한다(같은 출처).
+- 환경별 API 주소: api.js에서 온프렘과 AWS 모두 /api를 쓴다.
 - SPA용 index.html 대체 설정은 화면 배포(Nginx, CloudFront)에만 적용한다. CloudFront가 화면 파일만 다루므로 API의 404 응답을 덮어쓸 걱정이 없다.
 - 분야 페이지의 이슈는 분야당 최대 5개이고, 홈에는 그중 1~3번째 제목만 보여 준다.
 - 갱신 지연 안내: 응답에 별도 값이 없고, generatedAt이 1시간 넘게 지났으면 "뉴스 갱신이 지연되고 있어요" 안내를 띄운다(홈, 분야 페이지 공통).
