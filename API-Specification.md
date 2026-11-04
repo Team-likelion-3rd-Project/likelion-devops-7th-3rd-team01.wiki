@@ -28,12 +28,12 @@
   ```
 - FE는 모든 API 요청에 쿠키가 실리도록 `fetch(url, { credentials: 'include' })`로 호출한다.
 - **FE와 API는 같은 사이트(같은 상위 도메인)에서 서비스한다.** 다른 사이트면 브라우저가 쿠키를 막을 수 있다.
-  - 온프레미스: Nginx가 `/api/*` → 백엔드로 프록시 (같은 출처, CORS 불필요)
-  - AWS: 화면 `app.{도메인}` (CloudFront), API `api.{도메인}` (ALB). Route 53 도메인 사용
-  - AWS와 로컬 개발(FE dev 서버 → `localhost:8080`)에서는 CORS로 화면 주소만 허용하고 `Access-Control-Allow-Credentials: true`를 준다.
+  - 온프레미스: Ingress(Traefik)가 `/api/*` → 백엔드로 전달 (같은 출처, CORS 불필요)
+  - AWS: 화면 `app.{도메인}`(CloudFront)에서 같은 주소의 `/api/*`로 요청하면 CloudFront가 API(`api.{도메인}`, ALB)로 전달 (같은 출처, CORS 불필요). Route 53 도메인 사용. 백엔드는 화면 주소(`https://app.{도메인}`)만 허용 목록에 둔다
+  - 로컬 개발(FE dev 서버 → `localhost:8080`)에서는 CORS로 화면 주소만 허용하고 `Access-Control-Allow-Credentials: true`를 준다.
 - 로컬(http)에서는 `Secure` 속성을 끈다 (환경 변수 `COOKIE_SECURE=false`).
 - CSRF: `SameSite=Lax` + JSON 요청만 허용으로 막는다.
-- 토큰 만료(24시간) 후에는 `401 UNAUTHORIZED` → FE는 로그인 팝업을 띄운다.
+- 토큰 만료(24시간) 후에는 `401 UNAUTHORIZED` → FE는 로그아웃 처리 후 로그인 화면으로 이동한다.
 
 ### 응답 형식
 
@@ -44,7 +44,7 @@
     "code": "ERROR_CODE"
   }
   ```
-- **401 예시** — 쿠키가 없거나 토큰이 만료된 상태로 로그인이 필요한 API를 호출 (FE는 로그인 팝업)
+- **401 예시** — 쿠키가 없거나 토큰이 만료된 상태로 로그인이 필요한 API를 호출 (FE는 로그인 화면으로 이동)
   ```json
   { "error": "로그인이 필요합니다.", "code": "UNAUTHORIZED" }
   ```
@@ -103,7 +103,7 @@
 
 ### 2.1 `POST /api/auth/signup` — 회원가입 (인증 불필요)
 
-가입 즉시 로그인 상태가 된다 (쿠키 발급). 로그인 팝업에서 가입 후 하려던 동작을 바로 이어가기 위함.
+가입 즉시 로그인 상태가 된다 (쿠키 발급). 가입 화면에서 가입 후 하려던 동작을 바로 이어가기 위함.
 
 **요청**
 
@@ -514,4 +514,4 @@ httpOnly 쿠키는 JS에서 읽을 수 없으므로, FE는 앱 시작 시 이 AP
 ## 8. 후속 논의 항목
 
 - ~~팀 AWS 계정의 Nova Lite 호출 권한 확인 → 한국어 요약 품질 검증 후 모델 확정~~ → 10/22 Claude Haiku 5.5로 확정
-- FE와 합의: 새 분야 코드, 쿠키·같은 출처 구성(Nginx `/api` 프록시, CloudFront `/api/*` behavior), 폴링 2초·타임아웃 60초
+- FE와 합의: 새 분야 코드, 쿠키·같은 출처 구성(Ingress `/api` 전달, CloudFront `/api/*` behavior), 폴링 2초·타임아웃 60초
